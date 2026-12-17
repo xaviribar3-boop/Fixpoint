@@ -5,27 +5,44 @@ const money = n => Number(n).toLocaleString('en-US') + ' RWF';
 const phoneNum = p => String(p).replace(/\D/g, '').replace(/^0/, '250');
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
-/* ---------- Data (sample technicians are fictional) ---------- */
-const sample = (id, name, area, years, devices, prices, about, reviews) =>
-  ({id, name, area, years, devices, about, reviews, phone: '25000000000' + id, verified: true,
-    prices: Object.fromEntries(prices.map((p, i) => [SERVICES[i], p]).filter(x => x[1]))});
-const seed = {
-  techs: [
-    sample(1,'Eric Phone Clinic','Nyabugogo',6,['Phone'],[25000,15000,8000,20000,10000],'Android and iPhone repairs, most done the same day.',[{name:'Aline',stars:5,text:'Screen fixed in one hour.'},{name:'Patrick',stars:4,text:'Good work, short wait.'}]),
-    sample(2,'Diane Tech Hub','Remera',8,['Phone','Computer'],[35000,20000,12000,30000,15000,25000,40000],'Laptops, phones and data recovery.',[{name:'Kevin',stars:5,text:'Recovered all my school files.'},{name:'Grace',stars:5,text:'Explained the price before starting.'}]),
-    sample(3,'Kigali Laptop Care','Kimironko',4,['Computer'],[55000,30000,15000,35000,10000,18000,45000],'Laptop and desktop specialist.',[{name:'Jean',stars:4,text:'My laptop is fast again.'},{name:'Sandrine',stars:3,text:'Good repair but a day late.'}])
-  ],
-  bookings: [], messages: [], me: null
-};
-let db = seed;
-try { db = JSON.parse(localStorage.getItem('fixpoint')) || seed; } catch {}
-function save() {
-  try { localStorage.setItem('fixpoint', JSON.stringify(db)); }
-  catch { toast('This browser cannot save data. Changes last until you close the page.'); }
+/* ---------- Online database ---------- */
+const sb = supabase.createClient('https://ggrldzoumonkovhvsjjk.supabase.co', 'sb_publishable_exXAkjHLwZa3jXpAr5LuDw_MFPfAHZ4');
+let db = {techs: [], bookings: [], messages: [], reviews: [], user: null};
+
+async function load() {
+  const {data: {session}} = await sb.auth.getSession();
+  const user = session?.user || null;
+  const get = async table => {
+    const {data, error} = await sb.from(table).select('*');
+    if (error) toast(error.message);
+    return data || [];
+  };
+  const [techs, reviews, bookings, messages] = await Promise.all(
+    [get('technicians'), get('reviews'), user ? get('bookings') : [], user ? get('messages') : []]);
+  techs.forEach(t => {
+    t.phone = phoneNum(t.phone);
+    t.prices = Object.fromEntries(SERVICES.filter(x => t.prices[x]).map(x => [x, Number(t.prices[x])]));
+    t.reviews = reviews.filter(r => r.tech === t.id);
+  });
+  bookings.forEach(b => b.time = b.time.slice(0, 5));
+  db = {techs, reviews, bookings, messages, user};
 }
 
+/* Runs a database change and shows any problem */
+async function run(query) {
+  const {error} = await query;
+  if (error) toast(error.message);
+  return !error;
+}
+const needLogin = () => {
+  if (db.user) return false;
+  if ($('#dlg').open) $('#dlg').close();
+  location.hash = 'tech'; toast('Sign in or create an account first.');
+  return true;
+};
+
 const picked = new Set();
-const tech = id => db.techs.find(t => t.id === +id);
+const tech = id => db.techs.find(t => t.id === id);
 const rating = t => t.reviews.length ? t.reviews.reduce((a, r) => a + r.stars, 0) / t.reviews.length : 0;
 const stars = t => t.reviews.length ? `<span class="stars">★ ${rating(t).toFixed(1)} (${t.reviews.length})</span>` : '<span class="muted">No reviews yet</span>';
 const badge = t => t.verified ? '<span class="badge ok">Verified</span>' : '<span class="badge">Not yet verified</span>';
@@ -82,6 +99,7 @@ function view(id) {
 }
 
 function book(id) {
+  if (needLogin()) return;
   const t = tech(id), s = $('#service').value;
   open(`<h2>Book ${esc(t.name)}</h2><form id="bookForm" data-id="${t.id}">
     <div class="two"><label>Your name<input name="name" required></label><label>Phone<input name="phone" type="tel" required></label></div>
@@ -94,13 +112,14 @@ function book(id) {
 }
 
 /* ---------- Customer bookings and ratings ---------- */
+const rated = b => db.reviews.some(r => r.booking === b.id);
 function renderBookings() {
-  $('#bookings').innerHTML = '<h2>My bookings</h2>' + (db.bookings.slice().reverse().map(b => `<div class="item">
+  $('#bookings').innerHTML = '<h2>My bookings</h2>' + (db.bookings.filter(b => b.customer === db.user?.id).sort((a, b) => b.id - a.id).map(b => `<div class="item">
     <div class="row"><b>${esc(tech(b.tech).name)}</b><span class="badge ${b.status}">${b.status}</span></div>
     <p>${esc(b.service)} for ${esc(b.model)}, ${esc(b.date)} at ${esc(b.time)}. ${money(b.price)}</p>
     ${b.status === 'Pending' ? `<button class="alt" data-a="status" data-s="Cancelled" data-id="${b.id}">Cancel booking</button>` : ''}
-    ${b.status === 'Completed' && !b.rated ? `<button data-a="rate" data-id="${b.id}">Rate this repair</button>` : ''}
-    ${b.rated ? '<span class="muted">You rated this repair.</span>' : ''}</div>`).join('')
+    ${b.status === 'Completed' && !rated(b) ? `<button data-a="rate" data-id="${b.id}">Rate this repair</button>` : ''}
+    ${rated(b) ? '<span class="muted">You rated this repair.</span>' : ''}</div>`).join('')
     || '<p>No bookings yet. <a href="#find">Find a technician</a> to book your first repair.</p>');
 }
 
@@ -116,21 +135,26 @@ function profileForm(t = {}) {
     <label>About your work<textarea name="about" maxlength="200" required>${esc(t.about)}</textarea></label>
     <b>Your prices in RWF (leave empty if you don't offer it)</b>
     <div class="two">${SERVICES.map((s, i) => `<label>${s}<input name="p${i}" type="number" min="500" value="${t.prices?.[s] || ''}"></label>`).join('')}</div>
-    <label>${t.id ? 'New PIN (leave empty to keep)' : 'Create a 4-digit PIN'}<input name="pin" type="password" pattern="[0-9]{4}" inputmode="numeric" ${t.id ? '' : 'required'}></label>
     <button>${t.id ? 'Save profile' : 'Create profile'}</button></form>`;
 }
 
 function renderTech() {
-  const me = db.me && tech(db.me);
-  if (!me) {
-    $('#tech').innerHTML = `<h2>Technician sign in</h2><form id="loginForm"><div class="two"><input name="phone" type="tel" placeholder="Phone" required><input name="pin" type="password" placeholder="PIN" required></div><button>Sign in</button></form>
-      <h2>Join FixPoint</h2><p>Create your profile so customers can find you.</p>${profileForm()}`;
+  if (!db.user) {
+    $('#tech').innerHTML = `<h2>Sign in or create an account</h2><p>For customers and technicians.</p>
+      <form id="loginForm"><input name="email" type="email" placeholder="Email" required><input name="password" type="password" minlength="8" placeholder="Password (8 or more characters)" required>
+      <div class="row"><button value="in">Sign in</button><button class="alt" value="up">Create account</button></div></form>`;
     return;
   }
-  const jobs = db.bookings.filter(b => b.tech === me.id).reverse();
+  const out = `<p>${esc(db.user.email)} <button class="alt" data-a="logout">Sign out</button></p>`;
+  const me = tech(db.user.id);
+  if (!me) {
+    $('#tech').innerHTML = `${out}<h2>Are you a technician?</h2><p>Create a profile so customers can find you.</p>${profileForm()}`;
+    return;
+  }
+  const jobs = db.bookings.filter(b => b.tech === me.id).sort((a, b) => b.id - a.id);
   const msgs = db.messages.filter(m => m.tech === me.id).reverse();
   const next = (b, s, label, cls = '') => `<button class="${cls}" data-a="status" data-s="${s}" data-id="${b.id}">${label}</button>`;
-  $('#tech').innerHTML = `${head(me)}<button class="alt" data-a="logout">Sign out</button> <button class="alt" data-a="delete">Delete account</button>
+  $('#tech').innerHTML = `${head(me)}${out}<button class="alt" data-a="delete">Delete technician profile</button>
     <h2>Booking requests</h2>${jobs.map(b => `<div class="item"><div class="row"><b>${esc(b.name)}</b><span class="badge ${b.status}">${b.status}</span></div>
       <p>${esc(b.service)}, ${esc(b.model)}. ${esc(b.date)} at ${esc(b.time)}. ${money(b.price)}</p><p>${esc(b.problem)}</p>
       <div class="row"><a href="tel:+${phoneNum(b.phone)}">${esc(b.phone)}</a>
@@ -161,7 +185,7 @@ function route() {
   ({find: renderList, bookings: renderBookings, tech: renderTech})[page]();
 }
 
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const el = e.target.closest('[data-a]'); if (!el) return;
   const {a, id, s} = el.dataset;
   if (a === 'close') $('#dlg').close();
@@ -169,22 +193,18 @@ document.addEventListener('click', e => {
   if (a === 'book') book(id);
   if (a === 'compare') compare();
   if (a === 'clear') { picked.clear(); renderList(); }
-  if (a === 'logout') { db.me = null; save(); renderTech(); }
-  if (a === 'delete' && confirm('Delete your profile, its bookings and messages? This cannot be undone.')) {
-    db.techs = db.techs.filter(t => t.id !== db.me);
-    db.bookings = db.bookings.filter(b => b.tech !== db.me);
-    db.messages = db.messages.filter(m => m.tech !== db.me);
-    picked.delete(db.me);
-    db.me = null; save(); renderTech(); toast('Account deleted');
+  if (a === 'logout') { await sb.auth.signOut(); await load(); route(); }
+  if (a === 'delete' && confirm('Delete your technician profile, its bookings, messages and reviews? This cannot be undone.')) {
+    if (await run(sb.from('technicians').delete().eq('id', db.user.id))) { picked.delete(db.user.id); await load(); route(); toast('Profile deleted'); }
   }
-  if (a === 'status') { db.bookings.find(b => b.id === +id).status = s; save(); route(); }
+  if (a === 'status' && await run(sb.from('bookings').update({status: s}).eq('id', +id))) { await load(); route(); }
   if (a === 'rate') open(`<h2>Rate your repair</h2><form id="rateForm" data-id="${id}">
     <label>Stars<select name="stars">${[5,4,3,2,1].map(n => `<option value="${n}">${'★'.repeat(n)} (${n})</option>`).join('')}</select></label>
     <label>Your review<textarea name="text" required></textarea></label><button>Post review</button></form>`);
 });
 
 document.addEventListener('change', e => {
-  const id = +e.target.dataset.compare; if (!id) return;
+  const id = e.target.dataset.compare; if (!id) return;
   if (!e.target.checked) picked.delete(id);
   else if (picked.size < 3) picked.add(id);
   else toast('You can compare up to 3 technicians.');
@@ -193,44 +213,47 @@ document.addEventListener('change', e => {
 
 document.addEventListener('submit', async e => {
   e.preventDefault();
-  const form = e.target, fd = new FormData(form), f = Object.fromEntries(fd), id = +form.dataset.id;
+  const form = e.target, fd = new FormData(form), f = Object.fromEntries(fd), id = form.dataset.id;
+  const buttons = form.querySelectorAll('button'), busy = on => buttons.forEach(b => b.disabled = on);
+  if (form.id !== 'loginForm' && needLogin()) return;
+  busy(true);
 
-  if (form.id === 'msgForm') {
-    db.messages.push({tech: id, ...f}); save(); form.reset(); toast('Message sent');
+  if (form.id === 'loginForm') {
+    const creds = {email: f.email, password: f.password};
+    const ok = await run(e.submitter?.value === 'up' ? sb.auth.signUp(creds) : sb.auth.signInWithPassword(creds));
+    if (ok) { await load(); route(); }
   }
-  if (form.id === 'bookForm') {
-    db.bookings.push({...f, id: Date.now(), tech: id, price: tech(id).prices[f.service], status: 'Pending'});
-    save(); $('#dlg').close(); location.hash = 'bookings'; route(); toast('Booking requested');
+  if (form.id === 'msgForm' && await run(sb.from('messages').insert({...f, tech: id}))) {
+    form.reset(); toast('Message sent');
+  }
+  if (form.id === 'bookForm' && await run(sb.from('bookings').insert({...f, tech: id}))) {
+    $('#dlg').close(); await load(); location.hash = 'bookings'; route(); toast('Booking requested');
   }
   if (form.id === 'rateForm') {
-    const b = db.bookings.find(x => x.id === id);
-    tech(b.tech).reviews.unshift({name: b.name, stars: +f.stars, text: f.text});
-    b.rated = true; save(); $('#dlg').close(); renderBookings(); toast('Review posted');
-  }
-  if (form.id === 'loginForm') {
-    const t = db.techs.find(x => x.pin && x.phone === phoneNum(f.phone) && x.pin === f.pin);
-    if (!t) return toast('Wrong phone or PIN. Check both and try again.');
-    db.me = t.id; save(); renderTech();
+    const b = db.bookings.find(x => x.id === +id);
+    if (await run(sb.from('reviews').insert({booking: b.id, tech: b.tech, name: b.name, stars: +f.stars, text: f.text}))) {
+      $('#dlg').close(); await load(); route(); toast('Review posted');
+    }
   }
   if (form.id === 'profileForm') {
-    const me = db.me && tech(db.me), devices = fd.getAll('devices'), phone = phoneNum(f.phone);
+    const me = tech(db.user.id), devices = fd.getAll('devices');
     const prices = Object.fromEntries(SERVICES.map((s, i) => [s, +f['p' + i]]).filter(x => x[1]));
-    if (!devices.length || !Object.keys(prices).length) return toast('Choose a device type and add at least one price.');
-    if (db.techs.some(t => t.phone === phone && t !== me)) return toast('That phone already has a profile. Sign in instead.');
-    const data = {name: f.name, area: f.area, about: f.about, years: +f.years, phone, devices, prices, pin: f.pin || me?.pin};
-    data.photo = me?.photo;
+    const data = {name: f.name, area: f.area, about: f.about, years: +f.years, phone: phoneNum(f.phone), devices, prices};
     const file = fd.get('photo');
-    if (file.size) {
-      try { data.photo = await shrinkPhoto(file); }
-      catch { return toast('That picture could not be opened. Try a JPG or PNG.'); }
+    if (!devices.length || !Object.keys(prices).length) toast('Choose a device type and add at least one price.');
+    else {
+      try {
+        if (file.size) data.photo = await shrinkPhoto(file);
+        if (await run(me ? sb.from('technicians').update(data).eq('id', me.id) : sb.from('technicians').insert(data))) {
+          await load(); route(); scrollTo(0, 0); toast('Profile saved');
+        }
+      } catch { toast('That picture could not be opened. Try a JPG or PNG.'); }
     }
-    if (me) Object.assign(me, data);
-    else { db.me = Date.now(); db.techs.push({...data, id: db.me, reviews: [], verified: false}); }
-    save(); renderTech(); scrollTo(0, 0); toast(me ? 'Profile saved' : 'Profile created');
   }
+  busy(false);
 });
 
 $('#service').innerHTML = '<option value="">Any repair</option>' + SERVICES.map(s => `<option>${s}</option>`).join('');
 ['#q','#device','#service','#sort'].forEach(s => $(s).addEventListener('input', renderList));
-addEventListener('hashchange', route);
-route();
+addEventListener('hashchange', async () => { route(); await load(); route(); });
+load().then(route);
