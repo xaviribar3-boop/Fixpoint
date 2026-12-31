@@ -154,7 +154,7 @@ function renderTech() {
     $('#tech').innerHTML = `<h2>Sign in or create an account</h2><p>For customers and technicians.</p>
       <form id="loginForm"><input name="email" type="email" placeholder="Email" required><input name="password" type="password" minlength="8" placeholder="Password (8 or more characters)" required>
       <div class="row"><button value="in">Sign in</button><button class="alt" value="up">Create account</button></div>
-      <button type="button" class="alt" data-a="forgot">Forgot password?</button></form>`;
+      <button type="button" class="alt" data-a="forgot">Forgot password?</button></form><p id="loginMsg" role="alert"></p>`;
     return;
   }
   if (recovering) {
@@ -329,15 +329,17 @@ document.addEventListener('submit', async e => {
   const buttons = form.querySelectorAll('button'), busy = on => buttons.forEach(b => b.disabled = on);
   if (form.id !== 'loginForm' && needLogin()) return;
   busy(true);
+  const say = msg => { toast(msg); $('#loginMsg').textContent = msg; };
 
   if (form.id === 'loginForm') {
+    $('#loginMsg').textContent = '';
     const creds = {email: f.email, password: f.password};
     const up = e.submitter?.value === 'up';
     const {data, error} = up
       ? await sb.auth.signUp({...creds, options: {emailRedirectTo: siteURL}})
       : await sb.auth.signInWithPassword(creds);
-    if (error) toast(error.message);
-    else if (up && !data.session) { form.reset(); toast('Check your email and click the link to confirm your account.'); }
+    if (error) say(error.message);
+    else if (up && !data.session) { form.reset(); say('Check your email and click the link to confirm your account.'); }
     else { await load(); route(); }
   }
   if (form.id === 'passwordForm' && await run(sb.auth.updateUser({password: f.password}))) {
