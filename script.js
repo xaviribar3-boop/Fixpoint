@@ -7,6 +7,14 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 
 /* ---------- Online database ---------- */
 const sb = supabase.createClient('https://ggrldzoumonkovhvsjjk.supabase.co', 'sb_publishable_exXAkjHLwZa3jXpAr5LuDw_MFPfAHZ4');
+const siteURL = location.origin + location.pathname;
+const linkError = new URLSearchParams(location.hash.slice(1)).get('error_description');
+let recovering = false;
+sb.auth.onAuthStateChange(event => {
+  if (event !== 'PASSWORD_RECOVERY') return;
+  recovering = true;
+  setTimeout(async () => { location.hash = 'tech'; await load(); route(); });
+});
 let db = {techs: [], bookings: [], messages: [], reviews: [], user: null};
 
 async function load() {
@@ -25,7 +33,10 @@ async function load() {
     t.reviews = reviews.filter(r => r.tech === t.id);
   });
   bookings.forEach(b => b.time = b.time.slice(0, 5));
-  db = {techs, reviews, bookings, messages, user};
+  const admin = user ? (await sb.rpc('is_admin')).data === true : false;
+  const payments = admin ? await get('payments') : [];
+  db = {techs, reviews, bookings, messages, user, admin, payments};
+  setupAlerts();
 }
 
 /* Runs a database change and shows any problem */
@@ -58,7 +69,7 @@ function open(html) { $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#d
 /* ---------- Search and compare ---------- */
 function renderList() {
   const q = $('#q').value.toLowerCase().trim(), d = $('#device').value, s = $('#service').value, sort = $('#sort').value;
-  const list = db.techs.filter(t =>
+  const list = db.techs.filter(t => !t.hidden &&
     (!d || t.devices.includes(d)) && (!s || t.prices[s]) &&
     [t.name, t.area, t.about, ...Object.keys(t.prices)].join(' ').toLowerCase().includes(q))
     .sort((a, b) => sort === 'price' ? price(a) - price(b) : sort === 'exp' ? b.years - a.years : rating(b) - rating(a));
@@ -76,7 +87,7 @@ function renderList() {
 }
 
 function compare() {
-  const ts = [...picked].map(tech);
+  const ts = [...picked].map(tech).filter(Boolean);
   if (ts.length < 2) return toast('Choose at least 2 technicians to compare.');
   const row = (label, fn) => `<tr><th>${label}</th>${ts.map(t => `<td>${fn(t)}</td>`).join('')}</tr>`;
   const prices = SERVICES.map(s => {
@@ -115,7 +126,7 @@ function book(id) {
 const rated = b => db.reviews.some(r => r.booking === b.id);
 function renderBookings() {
   $('#bookings').innerHTML = '<h2>My bookings</h2>' + (db.bookings.filter(b => b.customer === db.user?.id).sort((a, b) => b.id - a.id).map(b => `<div class="item">
-    <div class="row"><b>${esc(tech(b.tech).name)}</b><span class="badge ${b.status}">${b.status}</span></div>
+    <div class="row"><b>${esc(tech(b.tech)?.name || 'Technician unavailable')}</b><span class="badge ${b.status}">${b.status}</span></div>
     <p>${esc(b.service)} for ${esc(b.model)}, ${esc(b.date)} at ${esc(b.time)}. ${money(b.price)}</p>
     ${b.status === 'Pending' ? `<button class="alt" data-a="status" data-s="Cancelled" data-id="${b.id}">Cancel booking</button>` : ''}
     ${b.status === 'Completed' && !rated(b) ? `<button data-a="rate" data-id="${b.id}">Rate this repair</button>` : ''}
@@ -142,7 +153,13 @@ function renderTech() {
   if (!db.user) {
     $('#tech').innerHTML = `<h2>Sign in or create an account</h2><p>For customers and technicians.</p>
       <form id="loginForm"><input name="email" type="email" placeholder="Email" required><input name="password" type="password" minlength="8" placeholder="Password (8 or more characters)" required>
-      <div class="row"><button value="in">Sign in</button><button class="alt" value="up">Create account</button></div></form>`;
+      <div class="row"><button value="in">Sign in</button><button class="alt" value="up">Create account</button></div>
+      <button type="button" class="alt" data-a="forgot">Forgot password?</button></form>`;
+    return;
+  }
+  if (recovering) {
+    $('#tech').innerHTML = `<h2>Choose a new password</h2><form id="passwordForm">
+      <input name="password" type="password" minlength="8" placeholder="New password (8 or more characters)" autocomplete="new-password" required><button>Save password</button></form>`;
     return;
   }
   const out = `<p>${esc(db.user.email)} <button class="alt" data-a="logout">Sign out</button></p>`;
@@ -155,6 +172,7 @@ function renderTech() {
   const msgs = db.messages.filter(m => m.tech === me.id).reverse();
   const next = (b, s, label, cls = '') => `<button class="${cls}" data-a="status" data-s="${s}" data-id="${b.id}">${label}</button>`;
   $('#tech').innerHTML = `${head(me)}${out}<button class="alt" data-a="delete">Delete technician profile</button>
+    ${'Notification' in window && Notification.permission === 'default' ? '<p><button data-a="notify">Turn on notifications</button></p>' : ''}
     <h2>Booking requests</h2>${jobs.map(b => `<div class="item"><div class="row"><b>${esc(b.name)}</b><span class="badge ${b.status}">${b.status}</span></div>
       <p>${esc(b.service)}, ${esc(b.model)}. ${esc(b.date)} at ${esc(b.time)}. ${money(b.price)}</p><p>${esc(b.problem)}</p>
       <div class="row"><a href="tel:+${phoneNum(b.phone)}">${esc(b.phone)}</a>
@@ -177,12 +195,92 @@ async function shrinkPhoto(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ---------- Notifications for technicians ---------- */
+let alertsFor = null, pushOn = false, pushChecked = false;
+const VAPID_PUBLIC = 'BCNmASjAeI7gtx8WAPLInlKnrGH_JsJtL8fy3UROTDsTRPNw5xj3g0ikbdgoCecy6EbWPKZ1gFx82yh55UC3suw';
+const keyBytes = b64 => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+/* Lets the technician's device receive notifications even when the website is closed */
+async function ensurePush() {
+  if (!('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ||
+      await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC)});
+    const j = sub.toJSON();
+    pushOn = await run(sb.rpc('register_push', {e: j.endpoint, p: j.keys.p256dh, a: j.keys.auth}));
+  } catch {}
+}
+async function stopPush() {
+  try {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub) { await sb.rpc('unregister_push', {e: sub.endpoint}); await sub.unsubscribe(); }
+  } catch {}
+  pushOn = pushChecked = false;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+async function notify(title, body) {
+  toast(title);
+  if (!pushOn && 'Notification' in window && Notification.permission === 'granted') {
+    try { await (await navigator.serviceWorker.ready).showNotification(title, {body}); }
+    catch { try { new Notification(title, {body}); } catch {} }
+  }
+  await load();
+  if (!document.activeElement?.closest('form')) route();
+}
+
+function setupAlerts() {
+  const me = db.user && tech(db.user.id);
+  if (!me) { if (alertsFor) { sb.removeAllChannels(); alertsFor = null; } return; }
+  if (!pushChecked) { pushChecked = true; ensurePush(); }
+  if (alertsFor === me.id) return;
+  alertsFor = me.id;
+  const filter = `tech=eq.${me.id}`;
+  sb.channel('alerts')
+    .on('postgres_changes', {event: 'INSERT', schema: 'public', table: 'messages', filter}, p => notify('New message from ' + p.new.name, p.new.text.slice(0, 100)))
+    .on('postgres_changes', {event: 'INSERT', schema: 'public', table: 'bookings', filter}, p => notify('New booking request', `${p.new.name}: ${p.new.service}, ${p.new.date}`))
+    .subscribe();
+}
+
+/* ---------- Admin ---------- */
+$('nav').insertAdjacentHTML('beforeend', '<a href="#admin" id="adminLink" hidden>Admin</a>');
+$('main').insertAdjacentHTML('beforeend', '<section id="admin" class="wrap"></section>');
+
+function renderAdmin() {
+  if (!db.admin) { $('#admin').innerHTML = '<p>This page is for the administrator. Sign in on the Account page.</p>'; return; }
+  const done = db.bookings.filter(b => b.status === 'Completed');
+  $('#admin').innerHTML = `<h2>Admin dashboard</h2>
+    <p>${db.techs.length} technicians, ${db.bookings.length} bookings, ${done.length} completed, worth ${money(done.reduce((a, b) => a + b.price, 0))}</p>
+    <h3>Technicians</h3>${db.techs.map(t => `<div class="item">${head(t)}
+      <p>${esc(t.area)}, ${esc(t.phone)} ${t.hidden ? '<span class="badge Pending">Hidden</span>' : ''}</p>
+      <label>Paid until<input type="date" data-paid="${t.id}" value="${db.payments.find(p => p.tech === t.id)?.paid_until || ''}"></label>
+      <div class="row"><button data-a="verify" data-id="${t.id}">${t.verified ? 'Remove verification' : 'Verify'}</button>
+      <button class="alt" data-a="hide" data-id="${t.id}">${t.hidden ? 'Show to customers' : 'Hide'}</button>
+      <button class="alt" data-a="remove" data-id="${t.id}">Delete</button></div></div>`).join('') || '<p>No technicians yet.</p>'}
+    <h3>Reviews</h3>${db.reviews.map(r => `<div class="item"><b>${esc(r.name)}</b> ${r.stars}★ for ${esc(tech(r.tech)?.name)}<p>${esc(r.text)}</p>
+      <button class="alt" data-a="unreview" data-id="${r.booking}">Delete review</button></div>`).join('') || '<p>No reviews yet.</p>'}
+    <h3>Bookings</h3><div class="scroll"><table><tr><th>Date</th><th>Technician</th><th>Repair</th><th>Price</th><th>Status</th></tr>
+      ${db.bookings.map(b => `<tr><td>${esc(b.date)}</td><td>${esc(tech(b.tech)?.name)}</td><td>${esc(b.service)}</td><td>${money(b.price)}</td><td>${b.status}</td></tr>`).join('')}</table></div>`;
+}
+
+async function adminAction(a, id) {
+  const t = tech(id);
+  let query;
+  if (a === 'verify') query = sb.rpc('admin_set_tech', {t: id, v: !t.verified, h: t.hidden});
+  if (a === 'hide') query = sb.rpc('admin_set_tech', {t: id, v: t.verified, h: !t.hidden});
+  if (a === 'remove' && confirm(`Delete ${t.name}, with all bookings, messages and reviews? This cannot be undone.`)) query = sb.from('technicians').delete().eq('id', id);
+  if (a === 'unreview' && confirm('Delete this review?')) query = sb.from('reviews').delete().eq('booking', +id);
+  if (query && await run(query)) { await load(); route(); toast('Done'); }
+}
+
 /* ---------- Events ---------- */
 function route() {
-  const page = ['bookings','tech'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'find';
+  const page = ['bookings','tech','admin'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'find';
   document.querySelectorAll('main>section').forEach(s => s.classList.toggle('on', s.id === page));
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + page));
-  ({find: renderList, bookings: renderBookings, tech: renderTech})[page]();
+  ({find: renderList, bookings: renderBookings, tech: renderTech, admin: renderAdmin})[page]();
+  $('#adminLink').hidden = !db.admin;
 }
 
 document.addEventListener('click', async e => {
@@ -193,7 +291,16 @@ document.addEventListener('click', async e => {
   if (a === 'book') book(id);
   if (a === 'compare') compare();
   if (a === 'clear') { picked.clear(); renderList(); }
-  if (a === 'logout') { await sb.auth.signOut(); await load(); route(); }
+  if (a === 'forgot') {
+    const email = $('#loginForm [name=email]');
+    if (!email.value || !email.checkValidity()) { email.focus(); return toast('Type your email first, then press Forgot password.'); }
+    el.disabled = true;
+    if (await run(sb.auth.resetPasswordForEmail(email.value, {redirectTo: siteURL}))) toast('If that email has an account, a reset link is on its way.');
+    el.disabled = false;
+  }
+  if (['verify','hide','remove','unreview'].includes(a)) await adminAction(a, id);
+  if (a === 'notify') { await Notification.requestPermission(); pushChecked = false; await ensurePush(); route(); }
+  if (a === 'logout') { await stopPush(); await sb.auth.signOut(); await load(); route(); }
   if (a === 'delete' && confirm('Delete your technician profile, its bookings, messages and reviews? This cannot be undone.')) {
     if (await run(sb.from('technicians').delete().eq('id', db.user.id))) { picked.delete(db.user.id); await load(); route(); toast('Profile deleted'); }
   }
@@ -203,7 +310,12 @@ document.addEventListener('click', async e => {
     <label>Your review<textarea name="text" required></textarea></label><button>Post review</button></form>`);
 });
 
-document.addEventListener('change', e => {
+document.addEventListener('change', async e => {
+  const paid = e.target.dataset.paid;
+  if (paid) {
+    if (await run(sb.from('payments').upsert({tech: paid, paid_until: e.target.value || null}))) { await load(); toast('Payment date saved'); }
+    return;
+  }
   const id = e.target.dataset.compare; if (!id) return;
   if (!e.target.checked) picked.delete(id);
   else if (picked.size < 3) picked.add(id);
@@ -220,8 +332,16 @@ document.addEventListener('submit', async e => {
 
   if (form.id === 'loginForm') {
     const creds = {email: f.email, password: f.password};
-    const ok = await run(e.submitter?.value === 'up' ? sb.auth.signUp(creds) : sb.auth.signInWithPassword(creds));
-    if (ok) { await load(); route(); }
+    const up = e.submitter?.value === 'up';
+    const {data, error} = up
+      ? await sb.auth.signUp({...creds, options: {emailRedirectTo: siteURL}})
+      : await sb.auth.signInWithPassword(creds);
+    if (error) toast(error.message);
+    else if (up && !data.session) { form.reset(); toast('Check your email and click the link to confirm your account.'); }
+    else { await load(); route(); }
+  }
+  if (form.id === 'passwordForm' && await run(sb.auth.updateUser({password: f.password}))) {
+    recovering = false; route(); toast('Password changed');
   }
   if (form.id === 'msgForm' && await run(sb.from('messages').insert({...f, tech: id}))) {
     form.reset(); toast('Message sent');
@@ -256,4 +376,4 @@ document.addEventListener('submit', async e => {
 $('#service').innerHTML = '<option value="">Any repair</option>' + SERVICES.map(s => `<option>${s}</option>`).join('');
 ['#q','#device','#service','#sort'].forEach(s => $(s).addEventListener('input', renderList));
 addEventListener('hashchange', async () => { route(); await load(); route(); });
-load().then(route);
+load().then(() => { route(); if (linkError) toast(linkError); });

@@ -22,6 +22,7 @@
       <div class="hero">
         <h1>Broken phone or laptop? Find someone who can fix it.</h1>
         <p>Compare prices, read reviews and book a repair.</p>
+        <a class="credit" href="https://commons.wikimedia.org/wiki/File:Phone_Repair_01.jpg" target="_blank" rel="noopener">Photo: Amuzujoe, CC BY-SA 4.0</a>
         <div class="filters">
           <input id="q" type="search" placeholder="Search name, area or problem" aria-label="Search">
           <select id="device" aria-label="Device">
@@ -38,11 +39,50 @@
       <p id="count" class="wrap muted"></p>
       <div id="list" class="wrap grid"></div>
       <div id="compareBar" hidden></div>
+      <div class="band" id="how">
+        <div class="wrap">
+          <h2>How a repair works</h2>
+          <ol class="steps">
+            <li><h3>Compare</h3><p>Search by area or problem, then compare prices and reviews.</p></li>
+            <li><h3>Book</h3><p>Pick a date and time. You can also call or send a WhatsApp message.</p></li>
+            <li><h3>Rate</h3><p>After the repair, leave a review to help the next customer.</p></li>
+          </ol>
+        </div>
+      </div>
+      <div class="wrap media">
+        <div>
+          <h2>Repair up close</h2>
+          <video controls muted playsinline preload="metadata" src="https://commons.wikimedia.org/wiki/Special:FilePath/A_phone_repairer_1_VP8.webm"></video>
+          <p class="muted">A phone repairer at work. <a href="https://commons.wikimedia.org/wiki/File:A_phone_repairer_1_VP8.webm" target="_blank" rel="noopener">Video credit and licence</a></p>
+        </div>
+        <div class="shots">
+          <figure><img src="https://commons.wikimedia.org/wiki/Special:FilePath/R%C3%A9parateur-d%C3%A9panneur_de_t%C3%A9l%C3%A9phones_mobiles_1.jpg?width=700" alt="A mobile phone repairer" loading="lazy" onerror="this.parentElement.hidden=true"><figcaption>Phone repair. <a href="https://commons.wikimedia.org/wiki/File:R%C3%A9parateur-d%C3%A9panneur_de_t%C3%A9l%C3%A9phones_mobiles_1.jpg" target="_blank" rel="noopener">Photo credit and licence</a></figcaption></figure>
+          <figure><img src="https://commons.wikimedia.org/wiki/Special:FilePath/Cellphone_Repair_Shop_built_from_Shipping_Container%2C_Joe_Slovo_Park%2C_Cape_Town%2C_South_Africa-3382.jpg?width=700" alt="A phone repair shop built from a shipping container" loading="lazy" onerror="this.parentElement.hidden=true"><figcaption>A repair shop in Cape Town. <a href="https://commons.wikimedia.org/wiki/File:Cellphone_Repair_Shop_built_from_Shipping_Container%2C_Joe_Slovo_Park%2C_Cape_Town%2C_South_Africa-3382.jpg" target="_blank" rel="noopener">Photo credit and licence</a></figcaption></figure>
+        </div>
+      </div>
+      <div class="wrap" id="tips">
+        <h2>Before you hand over your device</h2>
+        <ul class="tips">
+          <li>Back up your photos and contacts if the device still turns on. See <a href="https://support.google.com/android" target="_blank" rel="noopener">Android help</a> or <a href="https://support.apple.com" target="_blank" rel="noopener">Apple support</a>.</li>
+          <li>Agree on the price and what it includes before work starts.</li>
+          <li>Curious about what’s inside? Read the free <a href="https://www.ifixit.com/Guide" target="_blank" rel="noopener">iFixit repair guides</a>.</li>
+        </ul>
+      </div>
     </section>
 
     <section id="bookings" class="wrap"></section>
     <section id="tech" class="wrap"></section>
   </main>
+
+  <footer>
+    <div><a class="logo" href="#find">Ribar<span>Rwanda</span></a><p>Phone and computer repair in Rwanda.</p></div>
+    <nav aria-label="Footer">
+      <a href="#find">Find a technician</a>
+      <a href="#bookings">My bookings</a>
+      <a href="#tech">Join as a technician</a>
+    </nav>
+    <p>© 2026 Ribar Rwanda</p>
+  </footer>
 
   <dialog id="dlg">
     <button class="close" data-a="close" aria-label="Close">✕</button>
