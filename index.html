@@ -10,6 +10,7 @@
   <meta name="theme-color" content="#12507a">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-180.png">
+  <style>details{margin:12px 0}summary{font-weight:600;cursor:pointer}details p{max-width:70ch;margin:8px 0}#safety,#safety details{scroll-margin-top:90px}</style>
 </head>
 <body>
   <header>
@@ -72,6 +73,31 @@
           <li>Curious about what’s inside? Read the free <a href="https://www.ifixit.com/Guide" target="_blank" rel="noopener">iFixit repair guides</a>.</li>
         </ul>
       </div>
+      <div class="wrap" id="safety">
+        <h2>Stay safe</h2>
+        <ul class="tips">
+          <li>Agree on the total price before the repair starts.</li>
+          <li>Don’t send money before you’ve met the technician and seen where they work.</li>
+          <li>Never share your mobile money PIN or your bank or email passwords.</li>
+          <li>Note your device’s serial number or IMEI and ask for a receipt when you leave it.</li>
+          <li>Test your device before you pay the balance.</li>
+        </ul>
+        <h3>What the “Verified” badge means</h3>
+        <p>The site administrator gives this badge. It is not a guarantee of the repair, so still follow the advice above and read the reviews.</p>
+
+        <details id="privacy">
+          <summary>Privacy policy</summary>
+          <p>We collect your email to sign you in, and the details you type into bookings, messages, reviews and technician profiles, such as your name and phone number. If a technician turns on notifications, we store what is needed to send them.</p>
+          <p>Technician profiles, including phone numbers and photos, and reviews with the reviewer’s name are public. Bookings and messages are meant for the customer, the chosen technician and the site administrator.</p>
+          <p>Data is stored with Supabase. The page also loads files from Google Fonts, jsDelivr and Wikimedia, which receive your IP address.</p>
+          <p>Technicians can delete their profile on the Account page.</p>
+        </details>
+        <details id="terms">
+          <summary>Terms of use</summary>
+          <p>Ribar Rwanda helps customers find and book technicians. Technicians are responsible for their own work, prices and warranties.</p>
+          <p>Give true information, and only review repairs you actually booked. The administrator may hide or delete profiles and reviews.</p>
+        </details>
+      </div>
     </section>
 
     <section id="bookings" class="wrap"></section>
@@ -85,7 +111,12 @@
       <a href="#bookings">My bookings</a>
       <a href="#tech">Join as a technician</a>
     </nav>
-    <p>© 2026 Ribar Rwanda</p>
+    <nav aria-label="Safety and policies">
+      <a href="#safety">Stay safe</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#terms">Terms</a>
+    </nav>
+    <p>© 2027 Ribar Rwanda</p>
   </footer>
 
   <dialog id="dlg">
@@ -95,5 +126,16 @@
   <div id="toast" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
   <script src="script.js"></script>
+  <script>
+    // Opens and scrolls to the safety and policy sections from any page
+    function showPart() {
+      const el = ['#safety', '#privacy', '#terms'].includes(location.hash) && document.querySelector(location.hash);
+      if (!el) return;
+      if (el.tagName === 'DETAILS') el.open = true;
+      setTimeout(() => el.scrollIntoView(), 100);
+    }
+    addEventListener('hashchange', showPart);
+    addEventListener('load', showPart);
+  </script>
 </body>
 </html>
