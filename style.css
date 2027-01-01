@@ -4,7 +4,7 @@ body{font-family:'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg)
 [hidden]{display:none!important}
 header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:14px 5%;background:var(--card);border-bottom:1px solid var(--line)}
 .logo{font-size:1.5rem;font-weight:800;color:var(--mat);text-decoration:none}
-.logo span{background:var(--solder);color:var(--ink);padding:0 6px;border-radius:6px;margin-left:2px}
+.logo span{background:#0b63d6;color:#fff;padding:0 6px;border-radius:6px;margin-left:2px}
 nav{display:flex;flex-wrap:wrap;gap:6px}
 nav a{color:var(--ink);text-decoration:none;padding:7px 12px;border-radius:20px}
 nav a.on{background:var(--mat);color:#fff}
